@@ -1,0 +1,996 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tinyasr - Live Speech Recognition</title>
+
+<style>
+* { box-sizing: border-box; }
+
+body {
+  max-width: 850px;
+  margin: 35px auto;
+  padding: 20px;
+  font-family: Arial, sans-serif;
+  background: #f5f5f5;
+  color: #222;
+}
+
+h2 { margin-bottom: 5px; }
+
+#status {
+  padding: 14px;
+  margin: 20px 0;
+  background: #e5e5e5;
+  border-radius: 6px;
+}
+
+button {
+  padding: 12px 18px;
+  margin: 5px 5px 5px 0;
+  cursor: pointer;
+  border: 0;
+  border-radius: 5px;
+}
+
+button:disabled {
+  opacity: .4;
+  cursor: not-allowed;
+}
+
+select { padding: 10px; margin: 5px 5px 5px 0; border: 1px solid #ccc; border-radius: 5px; max-width: 100%; }
+
+#start { background: #16834a; color: white; }
+#stop { background: #c0392b; color: white; }
+#copy { background: #2563eb; color: white; }
+
+.panel {
+  background: white;
+  border: 1px solid #ddd;
+  border-radius: 7px;
+  padding: 18px;
+  margin-top: 20px;
+}
+
+#transcript {
+  min-height: 130px;
+  white-space: pre-wrap;
+  line-height: 1.7;
+}
+
+#pending {
+  color: #888;
+  font-style: italic;
+  min-height: 30px;
+}
+
+#debug {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.small {
+  color: #777;
+  font-size: 13px;
+}
+</style>
+</head>
+
+<body>
+
+<h2>🎙️ tinyasr — Live Speech Recognition</h2>
+<p class="small">tinyasr WebAssembly / on-device: no audio leaves this page</p>
+
+<div id="status">Loading WASM runtime...</div>
+
+<label for="language">Language</label>
+<select id="language" disabled></select><br>
+
+<button id="start" disabled>Start microphone</button>
+<button id="stop" disabled>Stop</button>
+<button id="clear">Clear transcript</button>
+
+<div class="panel">
+  <h3>Confirmed transcript</h3>
+  <div id="transcript" dir="auto"></div>
+</div>
+
+<div class="panel">
+  <h3>Pending transcript</h3>
+  <div id="pending" dir="auto"></div>
+</div>
+
+<div class="panel">
+  <h3>Diagnostics</h3>
+  <button id="copy">Copy diagnostic report</button>
+  <pre id="debug"></pre>
+</div>
+
+<!--
+  The WASM loader and worker glue (threads-src, helper-src) and the model list
+  come from tinyasr's web demo, https://github.com/dkaraush/tinyasr (Apache-2.0).
+-->
+<script id="threads-src" type="text/plain">
+// Each engine has its own memory and helpers: live recognition and language ID can run concurrently.
+let MEM, H = 0, ctl, runTask;
+const mem = () => new Uint8Array(MEM.buffer);
+function str(p) { if (!p) return null; const m = mem(); let e = p; while (m[e]) e++; return new TextDecoder().decode(m.slice(p, e)); }
+const SPIN = 2000;  // checks before sleeping (the next step usually comes within microseconds)
+function parallel_for(n, task, ctx) {
+  ctl[1] = n; ctl[4] = task; ctl[5] = ctx; Atomics.store(ctl, 2, 0); Atomics.store(ctl, 3, 0);
+  Atomics.add(ctl, 0, 1); Atomics.notify(ctl, 0);
+  for (;;) { const i = Atomics.add(ctl, 2, 1); if (i >= n) break; runTask(task, ctx, i); }
+  // every helper reports once per step (all of them started before the first): ctx is not used after this returns
+  for (let k = 0, done; (done = Atomics.load(ctl, 3)) < H; k++) if (k > SPIN) Atomics.wait(ctl, 3, done, 1);
+}
+async function instantiate(m, name) {
+  const now = () => performance.now() / 1000;
+  if (m.mt && m.threads > 1 && self.crossOriginIsolated && typeof SharedArrayBuffer === "function") {
+    const helpers = [];
+    let src, timeout;
+    try {
+      MEM = new WebAssembly.Memory({ initial: 1024, maximum: 16384, shared: true });
+      ctl = new Int32Array(new SharedArrayBuffer(64));  // step, n, next task, helpers done, task, ctx
+      const mod = new WebAssembly.Module(m.mt);
+      const ex = new WebAssembly.Instance(mod, { env: { memory: MEM, now, parallel_for } }).exports;
+      runTask = ex[name + "_web_task"];
+      if (!runTask) throw new Error("not a threaded build");
+      const STACK = 1 << 20, alloc = ex[name + "_alloc"];
+      src = URL.createObjectURL(new Blob([m.helper], { type: "text/javascript" }));
+      await new Promise((resolve, reject) => {
+        let up = 0;
+        timeout = setTimeout(() => reject(new Error("helper startup timed out")), 10000);
+        for (let k = 1; k < m.threads; k++) {
+          const w = new Worker(src);
+          helpers.push(w);
+          w.onerror = w.onmessageerror = e => { e.preventDefault(); reject(e); };
+          w.onmessage = () => { if (++up === m.threads - 1) resolve(); };
+          w.postMessage({ mod, name, memory: MEM, ctl, top: alloc(STACK) + STACK, tls: alloc(ex.__tls_size.value), spin: SPIN });
+        }
+      });
+      H = helpers.length;
+      for (const w of helpers) w.onerror = w.onmessageerror = w.onmessage = null;
+      return ex;
+    } catch (err) {
+      helpers.forEach(w => w.terminate());
+      runTask = null;
+      console.warn(name + ": using one thread", err);
+    } finally {
+      clearTimeout(timeout);
+      if (src) URL.revokeObjectURL(src);
+    }
+  }
+  const ex = new WebAssembly.Instance(new WebAssembly.Module(m.wasm), { env: { now } }).exports;
+  MEM = ex.memory;
+  return ex;
+}
+</script>
+
+<script id="worker-src" type="text/plain">
+let x = null, vad = null, para = null;
+let M = 0, S = 0, file = null;
+const BEAM = 1; // greedy full-context pass (0 = library default, beam 4)
+
+function put(bytes) {
+  const p = x.tinyasr_alloc(bytes.length);
+  if (!p) throw new Error("WASM memory allocation failed");
+  mem().set(bytes, p);
+  return [p, bytes.length];
+}
+
+function free([p, n]) { x.tinyasr_dealloc(p, n); }
+
+// Calls fn(errPtr, errLen); returns its result and the library's error text.
+function withError(fn) {
+  const err = x.tinyasr_alloc(512);
+  mem()[err] = 0;
+  const value = fn(err, 512);
+  const text = str(err);
+  x.tinyasr_dealloc(err, 512);
+  return { value, text };
+}
+
+function loadModel(name, buffer) {
+  // Keep one model in memory: release the previous one first.
+  if (M) { x.tinyasr_free(M); M = 0; file = null; }
+
+  const a = put(new Uint8Array(buffer)), v = put(vad);
+  const r = withError((e, n) => x.tinyasr_load(a[0], a[1], v[0], v[1], e, n));
+  free(a);
+  free(v);
+
+  if (!r.value) throw new Error(r.text || "Model loading failed");
+  M = r.value;
+  file = name;
+
+  let paragraphs = false;
+  if (para) {
+    const p = put(para);
+    paragraphs = withError((e, n) => x.tinyasr_set_para(M, p[0], p[1], e, n)).value === 1;
+    free(p);
+  }
+
+  if (H) x.tinyasr_set_parallel_for(M, x.tinyasr_web_parallel_for(), 0, H + 1);
+
+  const langs = [];
+  for (let i = 0; i < x.tinyasr_lang_count(M); i++) langs.push(str(x.tinyasr_lang(M, i)));
+  return { langs, paragraphs };
+}
+
+function startSession(lang) {
+  if (S) { x.tinyasr_session_free(S); S = 0; }
+  const l = put(new TextEncoder().encode(lang + "\0"));
+  const r = withError((e, n) =>
+    x.tinyasr_session_new(M, l[0], x.tinyasr_clock(), BEAM, 0, e, n));
+  free(l);
+  if (!r.value) throw new Error(r.text || "Could not start recognition");
+  S = r.value;
+}
+
+function push(samples) {
+  const bytes = samples.length * 4;
+  const p = x.tinyasr_alloc(bytes);
+  if (!p) throw new Error("WASM memory allocation failed");
+  new Float32Array(MEM.buffer, p, samples.length).set(samples);
+  try {
+    return str(x.tinyasr_session_push(S, p, samples.length));
+  } finally {
+    x.tinyasr_dealloc(p, bytes);
+  }
+}
+
+onmessage = async event => {
+  const m = event.data;
+  try {
+    if (m.type === "init") {
+      vad = new Uint8Array(m.vad);
+      para = m.para ? new Uint8Array(m.para) : null;
+      x = await instantiate(m, "tinyasr");
+      const exports = {};
+      for (const name of m.exports) exports[name] = typeof x[name];
+      postMessage({ type: "ready", threads: H + 1, version: x.tinyasr_version(), exports });
+    } else if (m.type === "model") {
+      const t = performance.now();
+      const info = loadModel(m.file, m.buffer);
+      postMessage({ type: "loaded", ms: Math.round(performance.now() - t), ...info });
+    } else if (m.type === "start") {
+      startSession(m.lang);
+      postMessage({ type: "started" });
+    } else if (m.type === "audio") {
+      if (S) postMessage({ type: "events", json: push(m.samples) });
+    } else if (m.type === "stop") {
+      let json = "[]";
+      if (S) {
+        json = str(x.tinyasr_session_finish(S));
+        x.tinyasr_session_free(S);
+        S = 0;
+      }
+      postMessage({ type: "stopped", json });
+    }
+  } catch (error) {
+    postMessage({ type: "error", stage: m.type, message: String(error.message || error) });
+  }
+};
+</script>
+
+<script id="helper-src" type="text/plain">
+// A helper thread of either engine: the same module on the shared memory, its own stack and thread-local
+// storage; runs its share of every parallel step (see parallel_for there)
+onmessage = ev => {
+  const w = ev.data;
+  const e = new WebAssembly.Instance(w.mod, { env: { memory: w.memory, now: () => performance.now() / 1000, parallel_for: () => { throw new Error("nested parallel step"); } } }).exports;
+  e.__stack_pointer.value = w.top; e.__wasm_init_tls(w.tls);
+  postMessage("up");
+  const ctl = w.ctl, runTask = e[w.name + "_web_task"]; let seen = 0;
+  for (;;) {
+    for (let k = 0; Atomics.load(ctl, 0) === seen; k++) if (k > w.spin) Atomics.wait(ctl, 0, seen);
+    seen = Atomics.load(ctl, 0);
+    const n = ctl[1], task = ctl[4], ctx = ctl[5];
+    for (;;) { const i = Atomics.add(ctl, 2, 1); if (i >= n) break; runTask(task, ctx, i); }
+    Atomics.add(ctl, 3, 1); Atomics.notify(ctl, 3);
+  }
+};
+</script>
+
+<script>
+const $ = id => document.getElementById(id);
+
+const status = $("status");
+const debug = $("debug");
+const transcript = $("transcript");
+const pending = $("pending");
+const language = $("language");
+
+// Where the files are served from (.gz or unpacked both work).
+const WASM_DIR = "./wasm/";
+const MODEL_DIR = "./wasm/";
+
+const SAMPLE_RATE = 16000;
+const MAX_LOG_LINES = 400;
+
+// [model file, label, language codes]
+const MODELS = [
+  ["en-ru-uk.tzf", "English, Russian, Ukrainian", ["en", "ru", "uk"]],
+  ["en-es-it-pt.tzf", "Spanish, Italian, Portuguese", ["es", "it", "pt"]],
+  ["uz.tzf", "Uzbek", ["uz-Latn", "uz-Latin-Russian", "uz-Cyrl"]],
+  ["fa.tzf", "Persian", ["fa"]],
+  ["en-km.tzf", "Khmer", ["km"]],
+  ["ar.tzf", "Arabic (standard + 11 dialects)", ["ar", "ar-EG", "ar-Levantine", "ar-Gulf", "ar-IQ", "ar-MA", "ar-DZ", "ar-TN", "ar-LY", "ar-SD", "ar-YE", "ar-MR"]],
+  ["id-ms.tzf", "Indonesian, Malay", ["id", "ms"]],
+  ["fr-de.tzf", "French, German", ["fr", "de"]],
+  ["zh.tzf", "Chinese (Simplified, Traditional)", ["zh-Hans", "zh-Hant"]],
+  ["tr-az.tzf", "Turkish, Azerbaijani", ["tr", "az"]],
+  ["hi-mr-ur.tzf", "Hindi, Marathi, Urdu", ["hi", "hi-Deva", "mr", "mr-Deva", "ur"]],
+  ["pl-cs-sk.tzf", "Polish, Czech, Slovak", ["pl", "cs", "sk"]],
+  ["bg-sr-hr-bs-sl-mk.tzf", "Bulgarian, Serbian, Croatian, Bosnian, Slovenian, Macedonian", ["bg", "sr", "sr_latn", "hr", "bs", "sl", "mk"]],
+  ["ko.tzf", "Korean", ["ko"]],
+  ["vi.tzf", "Vietnamese", ["vi"]],
+  ["nl-sv-no-da-is-af.tzf", "Dutch, Swedish, Norwegian, Danish, Icelandic, Afrikaans", ["nl", "sv", "no-Bokmål", "no-Nynorsk", "da", "is", "af"]],
+  ["ja.tzf", "Japanese (Standard, Hiragana, Katakana)", ["ja", "ja-Hira", "ja-Kana"]],
+  ["he.tzf", "Hebrew", ["he"]],
+  ["kk-ky.tzf", "Kazakh, Kyrgyz", ["kk", "ky"]],
+  ["th-lo.tzf", "Thai, Lao", ["th", "lo"]],
+  ["my.tzf", "Burmese", ["my"]],
+  ["gu-bn-pa-si-or-as.tzf", "Gujarati, Bengali, Punjabi, Sinhala, Odia, Assamese", ["gu", "bn", "pa", "si", "or", "as"]],
+  ["ta-te-kn-ml.tzf", "Tamil, Telugu, Kannada, Malayalam", ["ta", "te", "kn", "ml"]],
+  ["hu-fi-et.tzf", "Hungarian, Finnish, Estonian", ["hu", "fi", "et"]],
+  ["ro-sq.tzf", "Romanian, Albanian", ["ro", "sq"]],
+  ["el.tzf", "Greek", ["el"]],
+  ["ka-hy.tzf", "Georgian, Armenian", ["ka", "hy"]],
+  ["yue.tzf", "Cantonese", ["yue"]],
+  ["lt-lv.tzf", "Lithuanian, Latvian", ["lt", "lv"]],
+  ["ku.tzf", "Kurdish (Kurmanji, Sorani)", ["ku-Kurmanji", "ku-Sorani"]],
+  ["tt-ba.tzf", "Tatar, Bashkir", ["tt", "ba"]],
+  ["mn.tzf", "Mongolian", ["mn"]],
+  ["tg.tzf", "Tajik", ["tg"]],
+  ["tk.tzf", "Turkmen", ["tk"]],
+  ["am.tzf", "Amharic", ["am"]],
+  ["be.tzf", "Belarusian", ["be"]],
+  ["bn.tzf", "Bengali", ["bn"]]
+];
+
+const NAMES = { en: "English", ru: "Русский", uk: "Українська", es: "Español", it: "Italiano", pt: "Português", uz: "Oʻzbekcha", fa: "فارسی", km: "ខ្មែរ", ar: "العربية", id: "Bahasa Indonesia", ms: "Bahasa Melayu", fr: "Français", de: "Deutsch", zh: "中文", tr: "Türkçe", az: "Azərbaycan dili", hi: "हिन्दी", mr: "मराठी", ur: "اردو", pl: "Polski", cs: "Čeština", sk: "Slovenčina", bg: "Български", sr: "Српски", sr_latn: "Srpski (Latinica)", hr: "Hrvatski", bs: "Bosanski", sl: "Slovenščina", mk: "Македонски", gu: "ગુજરાતી", bn: "বাংলা", pa: "ਪੰਜਾਬੀ", si: "සිංහල", or: "ଓଡ଼ିଆ", as: "অসমীয়া", ta: "தமிழ்", te: "తెలుగు", kn: "ಕನ್ನಡ", ml: "മലയാളം", hu: "Magyar", fi: "Suomi", et: "Eesti", ro: "Română", sq: "Shqip", el: "Ελληνικά", ka: "ქართული", hy: "Հայերեն", yue: "廣東話", lt: "Lietuvių", lv: "Latviešu", ku: "Kurdî", kmr: "Kurmancî", ckb: "کوردیی ناوەندی", tt: "Татарча", ba: "Башҡортса", mn: "Монгол", tg: "Тоҷикӣ", tk: "Türkmençe", am: "አማርኛ", be: "Беларуская" };
+
+const EXPORTS = [
+  "tinyasr_load",
+  "tinyasr_set_para",
+  "tinyasr_set_parallel_for",
+  "tinyasr_session_new",
+  "tinyasr_session_push",
+  "tinyasr_session_finish",
+  "tinyasr_session_free"
+];
+
+let worker = null;
+let loadedFile = null;
+let modelReady = false;
+let running = false;
+let busy = false;
+
+let audioContext = null;
+let micStream = null;
+let source = null;
+let processor = null;
+
+let committed = [];      // final words: {text, start, end, join}
+let clearedUntil = -1;   // audio time up to which "Clear" removed words
+let sessionStart = 0;    // index in committed where this recording begins
+let pendingEnd = -1;     // audio time of the last pending word shown
+
+let report = [];
+const waiting = {};      // message type -> {resolve, reject}
+
+function log(label, value) {
+  const line = label + ": " + value;
+  report.push(line);
+  trimReport();
+  debug.textContent = report.join("\n");
+  console.log(line);
+}
+
+// Keeps the setup lines and the newest entries.
+function trimReport() {
+  if (report.length > MAX_LOG_LINES) report.splice(60, report.length - MAX_LOG_LINES);
+}
+
+function section(name) {
+  report.push("");
+  report.push("========== " + name + " ==========");
+  debug.textContent = report.join("\n");
+}
+
+function setStatus(message) {
+  status.textContent = message;
+}
+
+// --------------------------------------------------
+// LANGUAGES
+// --------------------------------------------------
+
+function languageName(code) {
+  const [base, ...variant] = code.split("-");
+  const name = NAMES[code] || NAMES[base] || base;
+  return variant.length ? name + " (" + variant.join(", ") + ")" : name;
+}
+
+function fillLanguages() {
+  for (const [file, label, codes] of MODELS) {
+    const group = document.createElement("optgroup");
+    group.label = label;
+    for (const code of codes) {
+      const option = new Option(languageName(code), code);
+      option.dataset.file = file;
+      group.append(option);
+    }
+    language.append(group);
+  }
+
+  let saved = null;
+  try { saved = localStorage.getItem("tinyasr.choice"); } catch {}
+  const options = [...language.options];
+  const found = options.findIndex(o => o.dataset.file + "|" + o.value === saved);
+  language.selectedIndex = Math.max(found, 0);
+}
+
+const selectedFile = () => language.selectedOptions[0].dataset.file;
+
+// --------------------------------------------------
+// WORKER
+// --------------------------------------------------
+
+function request(message, reply, transfer = []) {
+  return new Promise((resolve, reject) => {
+    waiting[reply] = { resolve, reject, stage: message.type };
+    worker.postMessage(message, transfer);
+  });
+}
+
+function createWorker() {
+  const url = URL.createObjectURL(new Blob(
+    [$("threads-src").textContent, $("worker-src").textContent],
+    { type: "text/javascript" }
+  ));
+
+  worker = new Worker(url);
+
+  worker.onmessage = event => {
+    URL.revokeObjectURL(url);
+    const m = event.data;
+
+    if (m.type === "events") {
+      handleEvents(m.json, "Stream process");
+      return;
+    }
+
+    if (m.type === "error") {
+      let handled = false;
+      for (const [reply, w] of Object.entries(waiting)) {
+        if (w.stage === m.stage) {
+          delete waiting[reply];
+          w.reject(new Error(m.message));
+          handled = true;
+        }
+      }
+      if (!handled) {
+        log("PROCESS ERROR", m.message);
+        setStatus("Recognition error: " + m.message);
+        if (running) stopRecording();
+      }
+      return;
+    }
+
+    waiting[m.type]?.resolve(m);
+    delete waiting[m.type];
+  };
+
+  worker.onerror = event => {
+    const error = new Error(event.message || "Worker failed");
+    log("WORKER ERROR", error.message);
+    setStatus("Worker error: " + error.message);
+    for (const key of Object.keys(waiting)) {
+      waiting[key].reject(error);
+      delete waiting[key];
+    }
+  };
+}
+
+// --------------------------------------------------
+// DOWNLOADS
+// --------------------------------------------------
+
+async function download(url, label) {
+  const response = await fetch(url);
+  if (!response.ok) {
+    throw new Error(label + " download failed: HTTP " + response.status + " (" + url + ")");
+  }
+
+  const total = +response.headers.get("content-length") || 0;
+  const reader = response.body.getReader();
+  const parts = [];
+  let received = 0;
+
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value);
+    received += value.length;
+    if (label) {
+      setStatus("Downloading " + label + "... " + (received / 1e6).toFixed(1) +
+        (total ? " / " + (total / 1e6).toFixed(1) : "") + " MB");
+    }
+  }
+
+  const buffer = await new Blob(parts).arrayBuffer();
+
+  if (buffer.byteLength === 0) throw new Error("Empty file: " + url);
+
+  if (new TextDecoder().decode(buffer.slice(0, 32)).toLowerCase().includes("<html") ||
+      new TextDecoder().decode(buffer.slice(0, 32)).toLowerCase().includes("<!doctype")) {
+    throw new Error("Downloaded HTML instead of " + label + " (" + url + ")");
+  }
+
+  return buffer;
+}
+
+// Fetches url.gz and unpacks it, or url itself when there is no .gz.
+async function downloadData(url, label) {
+  let buffer;
+  try {
+    buffer = await download(url + ".gz", label);
+  } catch {
+    buffer = await download(url, label);
+  }
+
+  const head = new Uint8Array(buffer, 0, Math.min(2, buffer.byteLength));
+  if (head[0] !== 0x1f || head[1] !== 0x8b) return buffer; // already unpacked
+
+  return new Response(
+    new Blob([buffer]).stream().pipeThrough(new DecompressionStream("gzip"))
+  ).arrayBuffer();
+}
+
+// Relaxed-SIMD build if the browser supports it, else the plain SIMD one.
+async function downloadWasm(name) {
+  try {
+    const relaxed = await download(WASM_DIR + name + "-relaxed.wasm", "runtime");
+    if (WebAssembly.validate(relaxed)) return relaxed;
+  } catch {}
+  return download(WASM_DIR + name + ".wasm", "runtime");
+}
+
+// --------------------------------------------------
+// INITIALIZATION
+// --------------------------------------------------
+
+async function initialize() {
+  try {
+    section("RUNTIME");
+
+    log("Browser", navigator.userAgent);
+    log("Hardware threads", navigator.hardwareConcurrency || "unknown");
+    log("Cross-origin isolated", self.crossOriginIsolated);
+
+    if (typeof WebAssembly !== "object") {
+      throw new Error("WebAssembly is not available");
+    }
+
+    setStatus("Initializing WebAssembly...");
+
+    const threads = self.crossOriginIsolated && typeof SharedArrayBuffer === "function"
+      ? Math.min(4, navigator.hardwareConcurrency || 1)
+      : 1;
+
+    const [wasm, mt, vad, para] = await Promise.all([
+      downloadWasm("tinyasr"),
+      threads > 1 ? downloadWasm("tinyasr-mt").catch(() => null) : null,
+      downloadData(MODEL_DIR + "silero_vad.onnx", "voice activity model"),
+      // optional: paragraph breaks
+      downloadData(MODEL_DIR + "tinypar.tpar", "paragraph model").catch(() => null)
+    ]);
+
+    createWorker();
+
+    const ready = await request(
+      {
+        type: "init", wasm, mt, vad, para, threads,
+        helper: $("helper-src").textContent, exports: EXPORTS
+      },
+      "ready",
+      [wasm, mt, vad, para].filter(Boolean)
+    );
+
+    log("WASM initialized", true);
+    log("tinyasr version", ready.version);
+    log("Recognition threads", ready.threads);
+
+    for (const [name, type] of Object.entries(ready.exports)) {
+      log(name, type);
+    }
+
+    await loadSelectedModel();
+
+  } catch (error) {
+    log("INITIALIZATION ERROR", error.message);
+    setStatus("Initialization failed: " + error.message);
+  }
+}
+
+async function loadSelectedModel() {
+  const file = selectedFile();
+
+  if (file === loadedFile) return;
+
+  modelReady = false;
+  $("start").disabled = true;
+  language.disabled = true;
+
+  try {
+    section("MODEL DOWNLOAD");
+
+    const buffer = await downloadData(MODEL_DIR + file, "speech model " + file);
+
+    log("Model file", file);
+    log("Model size", buffer.byteLength + " bytes");
+
+    section("MODEL LOADING");
+
+    setStatus("Loading speech model...");
+    loadedFile = null;
+
+    const info = await request({ type: "model", file, buffer }, "loaded", [buffer]);
+
+    log("tinyasr_load", "OK in " + info.ms + " ms");
+    log("Model languages", info.langs.join(", "));
+    log("Paragraph model", info.paragraphs ? "enabled" : "not loaded");
+
+    loadedFile = file;
+
+    section("READY");
+
+    modelReady = true;
+    setStatus("Model loaded. Ready for microphone.");
+    $("start").disabled = false;
+
+  } catch (error) {
+    log("MODEL ERROR", error.message);
+    setStatus("Model loading failed: " + error.message);
+  } finally {
+    language.disabled = false;
+  }
+}
+
+// --------------------------------------------------
+// TRANSCRIPT DISPLAY
+// --------------------------------------------------
+
+function wordsToText(words) {
+  let text = "";
+  for (const w of words) {
+    const isBreak = w.text === "\n" || w.text === "\n\n";
+    if (text && !w.join && !isBreak && !text.endsWith("\n")) text += " ";
+    text += w.text;
+  }
+  return text;
+}
+
+function renderTranscript() {
+  transcript.textContent = wordsToText(committed);
+}
+
+// Drops words that were on screen when "Clear" was pressed.
+function notCleared(words) {
+  const kept = words.filter(w => !(w.start < clearedUntil));
+  while (kept.length && kept[0].text.trim() === "") kept.shift();
+  return kept;
+}
+
+function handleEvents(json, label) {
+  let events;
+  try {
+    events = JSON.parse(json);
+  } catch {
+    log("BAD OUTPUT", json);
+    return;
+  }
+
+  if (!events.length) return;
+
+  log(label, json);
+
+  for (const e of events) {
+    if (e.type === "commit") {
+      committed.push(...notCleared(e.words));
+      pending.textContent = "";
+      renderTranscript();
+
+    } else if (e.type === "replace") {
+      // Rewrites this recording's words; leave out what was cleared.
+      committed.splice(sessionStart, committed.length - sessionStart,
+        ...notCleared(e.words));
+      pending.textContent = "";
+      renderTranscript();
+
+    } else if (e.type === "partial") {
+      const words = notCleared([...e.open, ...e.tail]);
+      if (words.length) pendingEnd = words[words.length - 1].end;
+      pending.textContent = wordsToText(words);
+    }
+  }
+}
+
+function clearTranscript() {
+  clearedUntil = Math.max(clearedUntil, pendingEnd,
+    ...committed.slice(sessionStart).map(w => w.end ?? -1));
+  committed = [];
+  sessionStart = 0;
+  transcript.textContent = "";
+  pending.textContent = "";
+}
+
+// --------------------------------------------------
+// MICROPHONE CAPTURE
+// --------------------------------------------------
+
+// Resamples to 16 kHz in the audio thread and sends 40 ms pieces.
+const WORKLET = `
+class Capture extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.ratio = sampleRate / 16000;
+    this.t = 0;
+    this.prev = 0;
+    this.last = 0;
+    this.out = [];
+    this.port.onmessage = () => {
+      this.send();
+      this.port.postMessage("flushed");
+    };
+  }
+  send() {
+    if (!this.out.length) return;
+    const chunk = Float32Array.from(this.out);
+    this.out = [];
+    this.port.postMessage(chunk, [chunk.buffer]);
+  }
+  process(inputs) {
+    const c = inputs[0][0];
+    if (!c) return true;
+    const n = c.length, x = new Float32Array(n);
+    for (let j = 0; j < n; j++) {
+      const a = j > 0 ? c[j - 1] : this.prev;
+      const d = j + 1 < n ? c[j + 1] : c[j];
+      x[j] = this.ratio >= 2 ? (a + c[j] + d) / 3 : c[j];
+    }
+    let t = this.t;
+    while (t < n - 1) {
+      const k = Math.floor(t), f = t - k, a = k < 0 ? this.last : x[k];
+      this.out.push(a + (x[k + 1] - a) * f);
+      t += this.ratio;
+    }
+    this.t = t - n;
+    this.prev = c[n - 1];
+    this.last = x[n - 1];
+    if (this.out.length >= 640) this.send();
+    return true;
+  }
+}
+registerProcessor("capture", Capture);
+`;
+
+// raw = without the browser's echo cancellation / noise suppression / gain
+// control, which is what the model was trained on.
+async function openMicrophone(raw) {
+  micStream = await navigator.mediaDevices.getUserMedia({
+    audio: {
+      channelCount: 1,
+      echoCancellation: !raw,
+      noiseSuppression: !raw,
+      autoGainControl: !raw
+    }
+  });
+
+  audioContext = new AudioContext();
+
+  const url = URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" }));
+  try {
+    await audioContext.audioWorklet.addModule(url);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+
+  source = audioContext.createMediaStreamSource(micStream);
+  processor = new AudioWorkletNode(audioContext, "capture");
+
+  let samples = 0, peak = 0;
+
+  processor.port.onmessage = async event => {
+    if (event.data === "flushed") {
+      processor.flushed?.();
+      return;
+    }
+
+    const chunk = event.data;
+
+    // Some devices give only silence in raw mode: reopen with processing on.
+    if (raw && samples < 2 * SAMPLE_RATE) {
+      for (const v of chunk) peak = Math.max(peak, Math.abs(v));
+      samples += chunk.length;
+      if (samples >= 2 * SAMPLE_RATE && peak < 0.001) {
+        log("Microphone", "Silent in raw mode, reopening with browser processing");
+        closeMicrophone();
+        try {
+          await openMicrophone(false);
+          if (!running) closeMicrophone();
+        } catch (error) {
+          log("MICROPHONE ERROR", error.message);
+          await stopRecording();
+          setStatus("Microphone error: " + error.message);
+        }
+        return;
+      }
+    }
+
+    worker.postMessage({ type: "audio", samples: chunk }, [chunk.buffer]);
+  };
+
+  source.connect(processor);
+  processor.connect(audioContext.destination); // outputs silence
+
+  await audioContext.resume();
+
+  log("Audio input rate", audioContext.sampleRate);
+}
+
+function closeMicrophone() {
+  if (processor) {
+    processor.port.onmessage = null;
+    processor.disconnect();
+    processor = null;
+  }
+  source?.disconnect();
+  source = null;
+  micStream?.getTracks().forEach(track => track.stop());
+  micStream = null;
+  audioContext?.close();
+  audioContext = null;
+}
+
+// --------------------------------------------------
+// MICROPHONE START
+// --------------------------------------------------
+
+async function startRecording() {
+  if (!modelReady || running || busy) return;
+
+  busy = true;
+  $("start").disabled = true;
+  language.disabled = true;
+
+  try {
+    committed = [];
+    sessionStart = 0;
+    clearedUntil = -1;
+    pendingEnd = -1;
+    transcript.textContent = "";
+    pending.textContent = "";
+
+    await request({ type: "start", lang: language.value }, "started");
+    log("Session language", language.value);
+
+    setStatus("Requesting microphone permission...");
+
+    running = true;
+    await openMicrophone(true);
+
+    $("stop").disabled = false;
+    setStatus("Listening... Speak now.");
+    log("Microphone", "Started");
+
+  } catch (error) {
+    log("MICROPHONE ERROR", error.message);
+    running = false;
+    closeMicrophone();
+    await request({ type: "stop" }, "stopped").catch(() => {});
+    $("start").disabled = false;
+    language.disabled = false;
+    setStatus("Microphone error: " + error.message);
+  } finally {
+    busy = false;
+  }
+}
+
+// --------------------------------------------------
+// MICROPHONE STOP AND FINAL FLUSH
+// --------------------------------------------------
+
+async function stopRecording() {
+  if (!running) return;
+
+  running = false;
+  busy = true;
+  $("stop").disabled = true;
+  setStatus("Finishing transcript...");
+
+  // Send the final partial audio (wait at most 500 ms for it).
+  if (processor) {
+    const node = processor;
+    await new Promise(resolve => {
+      node.flushed = resolve;
+      node.port.postMessage("flush");
+      setTimeout(resolve, 500);
+    });
+  }
+
+  closeMicrophone();
+
+  try {
+    const result = await request({ type: "stop" }, "stopped");
+    handleEvents(result.json, "Final stream output");
+    pending.textContent = "";
+    setStatus("Stopped. Check final transcript.");
+  } catch (error) {
+    log("FLUSH ERROR", error.message);
+    setStatus("Stopped with an error: " + error.message);
+  }
+
+  busy = false;
+  $("start").disabled = false;
+  language.disabled = false;
+}
+
+// --------------------------------------------------
+// BUTTONS
+// --------------------------------------------------
+
+$("start").onclick = startRecording;
+$("stop").onclick = stopRecording;
+$("clear").onclick = clearTranscript;
+
+language.onchange = () => {
+  try {
+    localStorage.setItem("tinyasr.choice", selectedFile() + "|" + language.value);
+  } catch {}
+
+  if (selectedFile() === loadedFile) {
+    modelReady = true;
+    $("start").disabled = false;
+    setStatus("Model loaded. Ready for microphone.");
+  } else if (worker) {
+    loadSelectedModel();
+  }
+};
+
+$("copy").onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(report.join("\n"));
+    setStatus("Diagnostics copied!");
+  } catch {
+    setStatus("Clipboard unavailable. Copy manually.");
+  }
+};
+
+// --------------------------------------------------
+// INITIALIZE
+// --------------------------------------------------
+
+fillLanguages();
+initialize();
+
+window.addEventListener("pagehide", () => {
+  running = false;
+  closeMicrophone();
+  worker?.terminate(); // frees all WASM memory and helper threads
+});
+
+// A page restored from the back/forward cache has no worker: start again.
+window.addEventListener("pageshow", event => {
+  if (event.persisted) location.reload();
+});
+
+</script>
+
+</body>
+</html>
