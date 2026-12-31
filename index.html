@@ -2,112 +2,136 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f5f7f4" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#101512" media="(prefers-color-scheme: dark)">
 <title>tinyasr - Live Speech Recognition</title>
 
 <style>
-* { box-sizing: border-box; }
-
-body {
-  max-width: 850px;
-  margin: 35px auto;
-  padding: 20px;
-  font-family: Arial, sans-serif;
-  background: #f5f5f5;
-  color: #222;
-}
-
-h2 { margin-bottom: 5px; }
-
-#status {
-  padding: 14px;
-  margin: 20px 0;
-  background: #e5e5e5;
-  border-radius: 6px;
-}
-
-button {
-  padding: 12px 18px;
-  margin: 5px 5px 5px 0;
-  cursor: pointer;
-  border: 0;
-  border-radius: 5px;
-}
-
-button:disabled {
-  opacity: .4;
-  cursor: not-allowed;
-}
-
-select { padding: 10px; margin: 5px 5px 5px 0; border: 1px solid #ccc; border-radius: 5px; max-width: 100%; }
-
-#start { background: #16834a; color: white; }
-#stop { background: #c0392b; color: white; }
-#copy { background: #2563eb; color: white; }
-
-.panel {
-  background: white;
-  border: 1px solid #ddd;
-  border-radius: 7px;
-  padding: 18px;
-  margin-top: 20px;
-}
-
-#transcript {
-  min-height: 130px;
-  white-space: pre-wrap;
-  line-height: 1.7;
-}
-
-#pending {
-  color: #888;
-  font-style: italic;
-  min-height: 30px;
-}
-
-#debug {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-.small {
-  color: #777;
-  font-size: 13px;
-}
+  :root{color-scheme:light dark;--bg:#f5f7f4;--card:#fff;--line:#e2e8e2;--text:#18211b;--muted:#6a766d;--accent:#2e7d4b;--accent-ink:#fff;--rec:#d6453a;--soft:#eaf1eb;--danger:#c0392b;--shadow:0 1px 2px rgba(20,40,25,.06),0 6px 20px rgba(20,40,25,.06)}
+  @media(prefers-color-scheme:dark){:root{--bg:#101512;--card:#171e19;--line:#27322a;--text:#e8f0ea;--muted:#8d9c91;--accent:#7bd08f;--accent-ink:#0d1a11;--rec:#ee6a5f;--soft:#1e2a21;--danger:#ff8f84;--shadow:none}}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  [hidden]{display:none!important}
+  body{margin:0;background:var(--bg);color:var(--text);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;min-height:100dvh;padding:calc(14px + env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom))}
+  .app{max-width:520px;margin:0 auto}
+  header{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:18px}
+  .brand{display:flex;align-items:center;gap:8px}
+  .logo{font-size:22px;line-height:1}
+  h1{margin:0;font-size:19px;font-weight:700;letter-spacing:-.3px}
+  .chip{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--muted);background:var(--card);border:1px solid var(--line);border-radius:99px;padding:5px 11px}
+  .dot{width:7px;height:7px;border-radius:50%;background:#d3a443;flex:none}
+  .dot.ready{background:var(--accent)}
+  .dot.fail{background:var(--danger)}
+  button,select,input,textarea{font:inherit;color:inherit}
+  button{border:0;cursor:pointer;touch-action:manipulation}
+  button:disabled{opacity:.5;cursor:not-allowed}
+  .recorder{display:flex;flex-direction:column;align-items:center;gap:10px;margin-bottom:16px}
+  .rec{width:100%;min-height:64px;border-radius:20px;background:var(--accent);color:var(--accent-ink);font-size:17px;font-weight:700;display:flex;align-items:center;justify-content:center;gap:10px;box-shadow:var(--shadow);transition:transform .08s}
+  .rec:active:not(:disabled){transform:scale(.985)}
+  .rec.recording{background:var(--rec);color:#fff}
+  .rec svg{width:22px;height:22px;flex:none}
+  .rec .ic-stop{display:none}
+  .rec.recording .ic-mic{display:none}
+  .rec.recording .ic-stop{display:block}
+  .meter{width:100%;height:3px;background:var(--line);border-radius:99px;overflow:hidden;display:none}
+  .meter>span{display:block;height:100%;width:0;background:var(--accent);transition:width .15s}
+  .timer{font-variant-numeric:tabular-nums;font-size:14px;color:var(--rec);min-height:0;font-weight:600}
+  .timer:empty{display:none}
+  .status{font-size:13px;color:var(--muted);text-align:center;min-height:0}
+  .status:empty{display:none}
+  .status.error{color:var(--danger)}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:12px;box-shadow:var(--shadow)}
+  .opts{display:flex;gap:8px;margin-bottom:10px}
+  select,input{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:0 11px;height:42px;min-width:0;outline:none;font-size:14px}
+  select{flex:0 0 38%}
+  input{flex:1}
+  textarea{width:100%;min-height:120px;resize:vertical;background:transparent;border:0;outline:none;padding:4px 2px;font-size:16px;line-height:1.5}
+  select:focus,input:focus{border-color:var(--accent)}
+  .row{display:flex;align-items:center;justify-content:space-between;gap:10px;border-top:1px solid var(--line);padding-top:10px;margin-top:6px}
+  .meta{font-size:12px;color:var(--muted);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .btn{border-radius:11px;padding:0 16px;height:38px;font-size:14px;font-weight:650;background:var(--accent);color:var(--accent-ink)}
+  .btn.soft{background:var(--soft);color:var(--text)}
+  .link{background:none;color:var(--muted);font-size:12px;padding:8px 6px}
+  .link.danger{color:var(--danger)}
+  .history{margin-top:22px}
+  .history-head{display:flex;align-items:center;justify-content:space-between;margin:0 4px 6px;font-size:13px;color:var(--muted);font-weight:600}
+  .history-list{display:flex;flex-direction:column;gap:8px}
+  .item{display:flex;align-items:flex-start;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 10px 10px 13px}
+  .item-main{flex:1;min-width:0;cursor:pointer}
+  .item-date{font-size:11px;color:var(--muted);margin-bottom:2px}
+  .item-text{font-size:14px;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .item .btn{height:32px;padding:0 12px;font-size:12px;flex:none}
+  footer{margin-top:26px;text-align:center}
+  .diag{margin-top:6px;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px}
+  .diag-actions{display:flex;gap:6px;margin-bottom:8px}
+  .diag-actions .btn{height:32px;font-size:12px;padding:0 12px}
+  .debug-log{max-height:240px;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px;font:11px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+  .debug-log .error{color:var(--danger)}
+  .debug-log .warn{color:#b7861f}
+  .debug-log .ok{color:var(--accent)}
+  .toast{position:fixed;left:50%;bottom:calc(22px + env(safe-area-inset-bottom));transform:translate(-50%,16px);opacity:0;pointer-events:none;background:var(--text);color:var(--bg);border-radius:12px;padding:9px 14px;font-size:13px;font-weight:600;transition:.2s;z-index:20;max-width:calc(100vw - 32px);text-align:center}
+  .toast.show{transform:translate(-50%,0);opacity:1}
+  .logo{font-size:20px}
+  select{flex:0 0 46%}
+  select:disabled,input:disabled{opacity:.55}
+  textarea{unicode-bidi:plaintext}
+  .pending{color:var(--muted);font-style:italic;padding:2px;overflow-wrap:anywhere;max-height:120px;overflow:auto}
+  .pending:empty{display:none}
+  .actions{display:flex;gap:6px;flex:none}
+  .sub{text-align:center;font-size:12px;color:var(--muted);margin:10px 0 0}
 </style>
 </head>
-
 <body>
+<div class="app">
+  <header>
+    <div class="brand"><span class="logo" aria-hidden="true">🎙️</span><h1>tinyasr</h1></div>
+    <div class="chip"><span class="dot" id="modelDot"></span><span id="modelStatus">Not set up</span></div>
+  </header>
 
-<h2>🎙️ tinyasr — Live Speech Recognition</h2>
-<p class="small">tinyasr WebAssembly / on-device: no audio leaves this page</p>
+  <main>
+    <section class="recorder">
+      <button class="rec" id="recordBtn" disabled>
+        <svg class="ic-mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+        <svg class="ic-stop" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg>
+        <span id="recordLabel">Checking…</span>
+      </button>
+      <div class="meter" id="loadMeter"><span id="loadMeterBar"></span></div>
+      <div class="timer" id="timer"></div>
+      <div class="status" id="status" role="status" aria-live="polite"></div>
+    </section>
 
-<div id="status">Loading WASM runtime...</div>
+    <section class="card">
+      <div class="opts">
+        <select id="language" aria-label="Language" disabled></select>
+        <input id="keywords" type="text" placeholder="Name hints (a, b)" aria-label="Name or word hints" autocomplete="off">
+      </div>
+      <textarea id="transcript" placeholder="Transcript" dir="auto" spellcheck="true"></textarea>
+      <div class="pending" id="pending" dir="auto" aria-label="Pending words"></div>
+      <div class="row">
+        <span class="meta" id="transcriptMeta"></span>
+        <div class="actions"><button class="btn soft" id="clearBtn">Clear</button><button class="btn" id="copyBtn" disabled>Copy</button></div>
+      </div>
+    </section>
+    <p class="sub">On-device: no audio leaves this page</p>
 
-<label for="language">Language</label>
-<select id="language" disabled></select><br>
+    <section class="history" id="historySection" hidden>
+      <div class="history-head"><span>History <span id="historyCount"></span></span><button class="link danger" id="clearHistoryBtn">Clear</button></div>
+      <div class="history-list" id="historyList"></div>
+    </section>
+  </main>
 
-<button id="start" disabled>Start microphone</button>
-<button id="stop" disabled>Stop</button>
-<button id="clear">Clear transcript</button>
-
-<div class="panel">
-  <h3>Confirmed transcript</h3>
-  <div id="transcript" dir="auto"></div>
+  <footer>
+    <button class="link" id="diagToggle" aria-expanded="false" aria-controls="debugPanel">Diagnostics</button>
+    <div class="diag" id="debugPanel" hidden>
+      <div class="diag-actions">
+        <button class="btn soft" id="copyDebugBtn">Copy log</button>
+        <button class="btn soft" id="clearDebugBtn">Clear</button>
+      </div>
+      <div class="debug-log" id="debugLog">No events yet.</div>
+    </div>
+  </footer>
 </div>
-
-<div class="panel">
-  <h3>Pending transcript</h3>
-  <div id="pending" dir="auto"></div>
-</div>
-
-<div class="panel">
-  <h3>Diagnostics</h3>
-  <button id="copy">Copy diagnostic report</button>
-  <pre id="debug"></pre>
-</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <!--
   The WASM loader and worker glue (threads-src, helper-src) and the model list
@@ -173,6 +197,7 @@ async function instantiate(m, name) {
 let x = null, vad = null, para = null;
 let M = 0, S = 0, file = null;
 const BEAM = 1; // greedy full-context pass (0 = library default, beam 4)
+const HINT_BEAM = 4; // name hints only take effect with beam search
 
 function put(bytes) {
   const p = x.tinyasr_alloc(bytes.length);
@@ -220,14 +245,20 @@ function loadModel(name, buffer) {
   return { langs, paragraphs };
 }
 
-function startSession(lang) {
+function startSession(lang, hints) {
   if (S) { x.tinyasr_session_free(S); S = 0; }
   const l = put(new TextEncoder().encode(lang + "\0"));
   const r = withError((e, n) =>
-    x.tinyasr_session_new(M, l[0], x.tinyasr_clock(), BEAM, 0, e, n));
+    x.tinyasr_session_new(M, l[0], x.tinyasr_clock(), hints ? HINT_BEAM : BEAM, 0, e, n));
   free(l);
   if (!r.value) throw new Error(r.text || "Could not start recognition");
   S = r.value;
+
+  if (hints) {
+    const h = put(new TextEncoder().encode(hints + "\0"));
+    x.tinyasr_session_set_context(S, h[0], 0, 0, 0); // title only, default score
+    free(h);
+  }
 }
 
 function push(samples) {
@@ -257,7 +288,7 @@ onmessage = async event => {
       const info = loadModel(m.file, m.buffer);
       postMessage({ type: "loaded", ms: Math.round(performance.now() - t), ...info });
     } else if (m.type === "start") {
-      startSession(m.lang);
+      startSession(m.lang, m.hints);
       postMessage({ type: "started" });
     } else if (m.type === "audio") {
       if (S) postMessage({ type: "events", json: push(m.samples) });
@@ -299,10 +330,11 @@ onmessage = ev => {
 const $ = id => document.getElementById(id);
 
 const status = $("status");
-const debug = $("debug");
+const debug = $("debugLog");
 const transcript = $("transcript");
 const pending = $("pending");
 const language = $("language");
+const keywords = $("keywords");
 
 // Where the files are served from (.gz or unpacked both work).
 const WASM_DIR = "./wasm/";
@@ -310,6 +342,8 @@ const MODEL_DIR = "./wasm/";
 
 const SAMPLE_RATE = 16000;
 const MAX_LOG_LINES = 400;
+const CACHE_NAME = "tinyasr-assets-v1";   // bump after replacing files in ./wasm/
+const HISTORY_KEY = "tinyasr-history-v1";
 
 // [model file, label, language codes]
 const MODELS = [
@@ -354,21 +388,28 @@ const MODELS = [
 
 const NAMES = { en: "English", ru: "Русский", uk: "Українська", es: "Español", it: "Italiano", pt: "Português", uz: "Oʻzbekcha", fa: "فارسی", km: "ខ្មែរ", ar: "العربية", id: "Bahasa Indonesia", ms: "Bahasa Melayu", fr: "Français", de: "Deutsch", zh: "中文", tr: "Türkçe", az: "Azərbaycan dili", hi: "हिन्दी", mr: "मराठी", ur: "اردو", pl: "Polski", cs: "Čeština", sk: "Slovenčina", bg: "Български", sr: "Српски", sr_latn: "Srpski (Latinica)", hr: "Hrvatski", bs: "Bosanski", sl: "Slovenščina", mk: "Македонски", gu: "ગુજરાતી", bn: "বাংলা", pa: "ਪੰਜਾਬੀ", si: "සිංහල", or: "ଓଡ଼ିଆ", as: "অসমীয়া", ta: "தமிழ்", te: "తెలుగు", kn: "ಕನ್ನಡ", ml: "മലയാളം", hu: "Magyar", fi: "Suomi", et: "Eesti", ro: "Română", sq: "Shqip", el: "Ελληνικά", ka: "ქართული", hy: "Հայերեն", yue: "廣東話", lt: "Lietuvių", lv: "Latviešu", ku: "Kurdî", kmr: "Kurmancî", ckb: "کوردیی ناوەندی", tt: "Татарча", ba: "Башҡортса", mn: "Монгол", tg: "Тоҷикӣ", tk: "Türkmençe", am: "አማርኛ", be: "Беларуская" };
 
+// Approximate download sizes in MB (.gz), shown on the setup button.
+const MODEL_MB = { "en-ru-uk": 33, "en-es-it-pt": 32, uz: 34, fa: 36, "en-km": 30, ar: 31, "id-ms": 31, "fr-de": 32, zh: 37, "tr-az": 31, "hi-mr-ur": 32, "pl-cs-sk": 32, "bg-sr-hr-bs-sl-mk": 37, ko: 38, vi: 37, "nl-sv-no-da-is-af": 38, ja: 39, he: 38, "kk-ky": 38, "th-lo": 37, my: 36, "gu-bn-pa-si-or-as": 38, "ta-te-kn-ml": 39, "hu-fi-et": 38, "ro-sq": 37, el: 36, "ka-hy": 37, yue: 40, "lt-lv": 37, ku: 37, "tt-ba": 38, mn: 37, tg: 37, tk: 37, am: 37, be: 37, bn: 36 };
+const RUNTIME_MB = 4; // WASM builds, voice activity and paragraph models
+
 const EXPORTS = [
   "tinyasr_load",
   "tinyasr_set_para",
   "tinyasr_set_parallel_for",
   "tinyasr_session_new",
+  "tinyasr_session_set_context",
   "tinyasr_session_push",
   "tinyasr_session_finish",
   "tinyasr_session_free"
 ];
 
-let worker = null;
+let worker = null;       // exists once the runtime is initialized
 let loadedFile = null;
-let modelReady = false;
+let loadFailed = false;
 let running = false;
-let busy = false;
+let busy = true;         // true until the startup cache check finishes
+let busyLabel = "Checking…";
+let hintsSupported = true;
 
 let audioContext = null;
 let micStream = null;
@@ -380,14 +421,39 @@ let clearedUntil = -1;   // audio time up to which "Clear" removed words
 let sessionStart = 0;    // index in committed where this recording begins
 let pendingEnd = -1;     // audio time of the last pending word shown
 
+let recordingStarted = 0;
+let timerHandle = null;
+let toastHandle = null;
+let historyItems = loadHistory();
+
 let report = [];
 const waiting = {};      // message type -> {resolve, reject}
 
-function log(label, value) {
-  const line = label + ": " + value;
-  report.push(line);
+// --------------------------------------------------
+// DIAGNOSTICS
+// --------------------------------------------------
+
+function renderDebug() {
+  if ($("debugPanel").hidden) return;
+  debug.replaceChildren(...report.map(({ line, level }) => {
+    const div = document.createElement("div");
+    div.className = level;
+    div.textContent = line;
+    return div;
+  }));
+  debug.scrollTop = debug.scrollHeight;
+}
+
+function addLine(line, level = "info") {
+  report.push({ line, level });
   trimReport();
-  debug.textContent = report.join("\n");
+  renderDebug();
+}
+
+function log(label, value) {
+  const level = /ERROR|BAD/.test(label) ? "error" : "info";
+  const line = "[" + new Date().toLocaleTimeString() + "] " + label + ": " + value;
+  addLine(line, level);
   console.log(line);
 }
 
@@ -397,13 +463,158 @@ function trimReport() {
 }
 
 function section(name) {
-  report.push("");
-  report.push("========== " + name + " ==========");
-  debug.textContent = report.join("\n");
+  addLine("========== " + name + " ==========", "ok");
 }
 
-function setStatus(message) {
+const reportText = () => report.map(r => r.line).join("\n") || "No diagnostic events.";
+
+// --------------------------------------------------
+// UI HELPERS
+// --------------------------------------------------
+
+function setStatus(message, isError = false) {
   status.textContent = message;
+  status.classList.toggle("error", isError);
+}
+
+function notify(message) {
+  $("toast").textContent = message;
+  $("toast").classList.add("show");
+  clearTimeout(toastHandle);
+  toastHandle = setTimeout(() => $("toast").classList.remove("show"), 1800);
+}
+
+function setChip(text, state = "") {
+  $("modelStatus").textContent = text;
+  $("modelDot").className = "dot" + (state ? " " + state : "");
+}
+
+const isReady = () => !!worker && loadedFile === selectedFile();
+
+function renderMain() {
+  const recording = running && !busy;
+  let label, disabled = false;
+
+  if (recording) label = "Stop";
+  else if (busy) { label = busyLabel; disabled = true; }
+  else if (isReady()) label = "Tap to record";
+  else if (loadFailed) label = "Retry setup";
+  else {
+    const mb = MODEL_MB[selectedFile().replace(".tzf", "")];
+    label = worker ? "Download model · " + mb + " MB" : "Set up · " + (mb + RUNTIME_MB) + " MB download";
+  }
+
+  $("recordBtn").classList.toggle("recording", recording);
+  $("recordLabel").textContent = label;
+  $("recordBtn").disabled = disabled;
+  language.disabled = busy || running;
+  keywords.disabled = busy || running || !hintsSupported;
+  transcript.readOnly = busy || running; // live results would overwrite edits
+}
+
+function setBusy(value, label) {
+  busy = value;
+  if (label) busyLabel = label;
+  renderMain();
+}
+
+function setText(text) {
+  const follow = transcript.scrollTop + transcript.clientHeight >= transcript.scrollHeight - 40;
+  transcript.value = text;
+  if (follow) transcript.scrollTop = transcript.scrollHeight;
+  $("copyBtn").disabled = !text.trim();
+}
+
+function setPending(text) {
+  pending.textContent = text;
+  pending.scrollTop = pending.scrollHeight;
+}
+
+const formatDuration = seconds =>
+  String(Math.floor(seconds / 60)).padStart(2, "0") + ":" + String(Math.floor(seconds % 60)).padStart(2, "0");
+
+const formatDate = value =>
+  new Date(value).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+
+async function copyText(value, done = "Copied") {
+  if (!value) return;
+  try {
+    await navigator.clipboard.writeText(value);
+    notify(done);
+  } catch {
+    const box = document.createElement("textarea");
+    box.value = value;
+    box.style.cssText = "position:fixed;opacity:0";
+    document.body.append(box);
+    box.select();
+    const ok = document.execCommand("copy");
+    box.remove();
+    notify(ok ? done : "Copy blocked: select the text and copy it");
+  }
+}
+
+// --------------------------------------------------
+// HISTORY
+// --------------------------------------------------
+
+function loadHistory() {
+  try {
+    const value = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
+    return Array.isArray(value) ? value : [];
+  } catch { return []; }
+}
+
+function persistHistory() {
+  try { localStorage.setItem(HISTORY_KEY, JSON.stringify(historyItems)); }
+  catch { notify("Storage full: copy the text to keep it"); }
+}
+
+function addHistory(text) {
+  if (!text.trim()) return;
+  historyItems.unshift({ createdAt: new Date().toISOString(), text, language: language.value });
+  historyItems = historyItems.slice(0, 50);
+  persistHistory();
+  renderHistory();
+}
+
+function renderHistory() {
+  $("historySection").hidden = historyItems.length === 0;
+  $("historyCount").textContent = historyItems.length ? "(" + historyItems.length + ")" : "";
+
+  $("historyList").replaceChildren(...historyItems.map(item => {
+    const card = document.createElement("article");
+    card.className = "item";
+
+    const main = document.createElement("div");
+    main.className = "item-main";
+    main.title = "Open in editor";
+
+    const date = document.createElement("div");
+    date.className = "item-date";
+    date.textContent = formatDate(item.createdAt) + (item.language ? " · " + languageName(item.language) : "");
+
+    const text = document.createElement("div");
+    text.className = "item-text";
+    text.dir = "auto";
+    text.textContent = item.text;
+
+    main.append(date, text);
+    main.onclick = () => {
+      if (running || busy) return;
+      clearTranscript();
+      setText(item.text);
+      $("transcriptMeta").textContent = formatDate(item.createdAt);
+      transcript.scrollIntoView({ behavior: "smooth", block: "center" });
+    };
+
+    const copy = document.createElement("button");
+    copy.className = "btn soft";
+    copy.textContent = "Copy";
+    copy.onclick = () => copyText(item.text);
+
+    card.append(main, copy);
+    return card;
+  }));
 }
 
 // --------------------------------------------------
@@ -448,6 +659,12 @@ function request(message, reply, transfer = []) {
   });
 }
 
+function destroyWorker() {
+  worker?.terminate(); // frees all WASM memory and helper threads
+  worker = null;
+  loadedFile = null;
+}
+
 function createWorker() {
   const url = URL.createObjectURL(new Blob(
     [$("threads-src").textContent, $("worker-src").textContent],
@@ -476,7 +693,7 @@ function createWorker() {
       }
       if (!handled) {
         log("PROCESS ERROR", m.message);
-        setStatus("Recognition error: " + m.message);
+        setStatus("Recognition error: " + m.message, true);
         if (running) stopRecording();
       }
       return;
@@ -489,19 +706,74 @@ function createWorker() {
   worker.onerror = event => {
     const error = new Error(event.message || "Worker failed");
     log("WORKER ERROR", error.message);
-    setStatus("Worker error: " + error.message);
     for (const key of Object.keys(waiting)) {
       waiting[key].reject(error);
       delete waiting[key];
     }
+    // The engine is gone: keep what was transcribed and offer setup again.
+    if (running) {
+      running = false;
+      clearInterval(timerHandle);
+      $("timer").textContent = "";
+      closeMicrophone();
+      setPending("");
+      addHistory(transcript.value);
+    }
+    destroyWorker();
+    loadFailed = true;
+    setChip("Stopped", "fail");
+    setStatus("Worker error: " + error.message, true);
+    setBusy(false);
   };
 }
 
 // --------------------------------------------------
-// DOWNLOADS
+// DOWNLOADS AND CACHE
 // --------------------------------------------------
 
+async function openCache() {
+  try { return window.isSecureContext && "caches" in window ? await caches.open(CACHE_NAME) : null; }
+  catch { return null; }
+}
+
+async function isCached(url) {
+  const cache = await openCache();
+  return !!(cache && await cache.match(url));
+}
+
+const hasData = async url => await isCached(url + ".gz") || await isCached(url);
+const hasRuntime = async () =>
+  await hasData(MODEL_DIR + "silero_vad.onnx") &&
+  (await isCached(WASM_DIR + "tinyasr-relaxed.wasm") || await isCached(WASM_DIR + "tinyasr.wasm"));
+
+async function forget(...names) {
+  const cache = await openCache();
+  if (!cache) return;
+  for (const url of names) {
+    await cache.delete(url);
+    await cache.delete(url + ".gz");
+  }
+}
+
+function showProgress(label, received, total) {
+  $("loadMeter").style.display = "block";
+  if (total) {
+    const pct = Math.min(100, Math.round(received / total * 100));
+    $("loadMeterBar").style.width = pct + "%";
+    setStatus("Downloading " + label + "… " + pct + "%");
+  } else {
+    setStatus("Downloading " + label + "… " + (received / 1e6).toFixed(1) + " MB");
+  }
+}
+
 async function download(url, label) {
+  const cache = await openCache();
+  const cached = cache && await cache.match(url);
+  if (cached) {
+    log("Cache hit", url);
+    return cached.arrayBuffer();
+  }
+
   const response = await fetch(url);
   if (!response.ok) {
     throw new Error(label + " download failed: HTTP " + response.status + " (" + url + ")");
@@ -517,19 +789,21 @@ async function download(url, label) {
     if (done) break;
     parts.push(value);
     received += value.length;
-    if (label) {
-      setStatus("Downloading " + label + "... " + (received / 1e6).toFixed(1) +
-        (total ? " / " + (total / 1e6).toFixed(1) : "") + " MB");
-    }
+    if (label) showProgress(label, received, total);
   }
 
   const buffer = await new Blob(parts).arrayBuffer();
 
   if (buffer.byteLength === 0) throw new Error("Empty file: " + url);
 
-  if (new TextDecoder().decode(buffer.slice(0, 32)).toLowerCase().includes("<html") ||
-      new TextDecoder().decode(buffer.slice(0, 32)).toLowerCase().includes("<!doctype")) {
+  const start = new TextDecoder().decode(buffer.slice(0, 32)).toLowerCase();
+  if (start.includes("<html") || start.includes("<!doctype")) {
     throw new Error("Downloaded HTML instead of " + label + " (" + url + ")");
+  }
+
+  if (cache) {
+    try { await cache.put(url, new Response(buffer)); }
+    catch (error) { log("Cache write failed", error.message); }
   }
 
   return buffer;
@@ -538,10 +812,14 @@ async function download(url, label) {
 // Fetches url.gz and unpacks it, or url itself when there is no .gz.
 async function downloadData(url, label) {
   let buffer;
-  try {
-    buffer = await download(url + ".gz", label);
-  } catch {
+  if (!await isCached(url + ".gz") && await isCached(url)) {
     buffer = await download(url, label);
+  } else {
+    try {
+      buffer = await download(url + ".gz", label);
+    } catch {
+      buffer = await download(url, label);
+    }
   }
 
   const head = new Uint8Array(buffer, 0, Math.min(2, buffer.byteLength));
@@ -562,83 +840,84 @@ async function downloadWasm(name) {
 }
 
 // --------------------------------------------------
-// INITIALIZATION
+// SETUP (runtime once, then the selected model)
 // --------------------------------------------------
 
-async function initialize() {
-  try {
-    section("RUNTIME");
+async function initRuntime() {
+  section("RUNTIME");
 
-    log("Browser", navigator.userAgent);
-    log("Hardware threads", navigator.hardwareConcurrency || "unknown");
-    log("Cross-origin isolated", self.crossOriginIsolated);
+  log("Browser", navigator.userAgent);
+  log("Hardware threads", navigator.hardwareConcurrency || "unknown");
+  log("Cross-origin isolated", self.crossOriginIsolated);
 
-    if (typeof WebAssembly !== "object") {
-      throw new Error("WebAssembly is not available");
-    }
-
-    setStatus("Initializing WebAssembly...");
-
-    const threads = self.crossOriginIsolated && typeof SharedArrayBuffer === "function"
-      ? Math.min(4, navigator.hardwareConcurrency || 1)
-      : 1;
-
-    const [wasm, mt, vad, para] = await Promise.all([
-      downloadWasm("tinyasr"),
-      threads > 1 ? downloadWasm("tinyasr-mt").catch(() => null) : null,
-      downloadData(MODEL_DIR + "silero_vad.onnx", "voice activity model"),
-      // optional: paragraph breaks
-      downloadData(MODEL_DIR + "tinypar.tpar", "paragraph model").catch(() => null)
-    ]);
-
-    createWorker();
-
-    const ready = await request(
-      {
-        type: "init", wasm, mt, vad, para, threads,
-        helper: $("helper-src").textContent, exports: EXPORTS
-      },
-      "ready",
-      [wasm, mt, vad, para].filter(Boolean)
-    );
-
-    log("WASM initialized", true);
-    log("tinyasr version", ready.version);
-    log("Recognition threads", ready.threads);
-
-    for (const [name, type] of Object.entries(ready.exports)) {
-      log(name, type);
-    }
-
-    await loadSelectedModel();
-
-  } catch (error) {
-    log("INITIALIZATION ERROR", error.message);
-    setStatus("Initialization failed: " + error.message);
+  if (typeof WebAssembly !== "object") {
+    throw new Error("WebAssembly is not available");
   }
+
+  const threads = self.crossOriginIsolated && typeof SharedArrayBuffer === "function"
+    ? Math.min(4, navigator.hardwareConcurrency || 1)
+    : 1;
+
+  const [wasm, mt, vad, para] = await Promise.all([
+    downloadWasm("tinyasr"),
+    threads > 1 ? downloadWasm("tinyasr-mt").catch(() => null) : null,
+    downloadData(MODEL_DIR + "silero_vad.onnx", "voice activity model"),
+    // optional: paragraph breaks
+    downloadData(MODEL_DIR + "tinypar.tpar", "paragraph model").catch(() => null)
+  ]);
+
+  setStatus("Initializing WebAssembly…");
+  createWorker();
+
+  const ready = await request(
+    {
+      type: "init", wasm, mt, vad, para, threads,
+      helper: $("helper-src").textContent, exports: EXPORTS
+    },
+    "ready",
+    [wasm, mt, vad, para].filter(Boolean)
+  );
+
+  log("WASM initialized", true);
+  log("tinyasr version", ready.version);
+  log("Recognition threads", ready.threads);
+
+  for (const [name, type] of Object.entries(ready.exports)) {
+    log(name, type);
+  }
+
+  hintsSupported = ready.exports.tinyasr_session_set_context === "function";
+  if (!hintsSupported) keywords.placeholder = "Name hints not in this build";
 }
 
-async function loadSelectedModel() {
+async function setup() {
   const file = selectedFile();
+  let stage = "runtime";
 
-  if (file === loadedFile) return;
-
-  modelReady = false;
-  $("start").disabled = true;
-  language.disabled = true;
+  loadFailed = false;
+  setBusy(true, "Setting up…");
+  setChip("Loading");
+  setStatus("Loading engine…");
+  $("loadMeter").style.display = "block";
+  $("loadMeterBar").style.width = "3%";
 
   try {
+    if (!worker) await initRuntime();
+
+    stage = "download";
     section("MODEL DOWNLOAD");
 
-    const buffer = await downloadData(MODEL_DIR + file, "speech model " + file);
+    const buffer = await downloadData(MODEL_DIR + file, "speech model");
 
     log("Model file", file);
     log("Model size", buffer.byteLength + " bytes");
 
+    stage = "model";
     section("MODEL LOADING");
 
-    setStatus("Loading speech model...");
-    loadedFile = null;
+    setStatus("Starting model…");
+    $("loadMeterBar").style.width = "100%";
+    loadedFile = null; // the worker releases the previous model first
 
     const info = await request({ type: "model", file, buffer }, "loaded", [buffer]);
 
@@ -650,15 +929,26 @@ async function loadSelectedModel() {
 
     section("READY");
 
-    modelReady = true;
-    setStatus("Model loaded. Ready for microphone.");
-    $("start").disabled = false;
+    setChip("Ready · on-device", "ready");
+    setStatus("");
+    notify("Ready");
 
   } catch (error) {
-    log("MODEL ERROR", error.message);
-    setStatus("Model loading failed: " + error.message);
+    log(stage === "runtime" ? "INITIALIZATION ERROR" : "MODEL ERROR", error.message);
+    loadFailed = true;
+    setChip("Setup failed", "fail");
+    setStatus("Setup failed: " + error.message, true);
+    // Drop cached files that may be bad, so that Retry fetches them again.
+    if (stage === "runtime") {
+      destroyWorker();
+      await forget(...["tinyasr", "tinyasr-relaxed", "tinyasr-mt", "tinyasr-mt-relaxed"].map(n => WASM_DIR + n + ".wasm"),
+        MODEL_DIR + "silero_vad.onnx", MODEL_DIR + "tinypar.tpar");
+    } else if (stage === "model") {
+      await forget(MODEL_DIR + file);
+    }
   } finally {
-    language.disabled = false;
+    $("loadMeter").style.display = "none";
+    setBusy(false);
   }
 }
 
@@ -677,7 +967,7 @@ function wordsToText(words) {
 }
 
 function renderTranscript() {
-  transcript.textContent = wordsToText(committed);
+  setText(wordsToText(committed));
 }
 
 // Drops words that were on screen when "Clear" was pressed.
@@ -703,20 +993,20 @@ function handleEvents(json, label) {
   for (const e of events) {
     if (e.type === "commit") {
       committed.push(...notCleared(e.words));
-      pending.textContent = "";
+      setPending("");
       renderTranscript();
 
     } else if (e.type === "replace") {
       // Rewrites this recording's words; leave out what was cleared.
       committed.splice(sessionStart, committed.length - sessionStart,
         ...notCleared(e.words));
-      pending.textContent = "";
+      setPending("");
       renderTranscript();
 
     } else if (e.type === "partial") {
       const words = notCleared([...e.open, ...e.tail]);
       if (words.length) pendingEnd = words[words.length - 1].end;
-      pending.textContent = wordsToText(words);
+      setPending(wordsToText(words));
     }
   }
 }
@@ -726,8 +1016,8 @@ function clearTranscript() {
     ...committed.slice(sessionStart).map(w => w.end ?? -1));
   committed = [];
   sessionStart = 0;
-  transcript.textContent = "";
-  pending.textContent = "";
+  setText("");
+  setPending("");
 }
 
 // --------------------------------------------------
@@ -863,30 +1153,45 @@ function closeMicrophone() {
 // --------------------------------------------------
 
 async function startRecording() {
-  if (!modelReady || running || busy) return;
+  if (!isReady() || running || busy) return;
 
-  busy = true;
-  $("start").disabled = true;
-  language.disabled = true;
+  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+    setStatus("Microphone needs HTTPS (or localhost).", true);
+    return;
+  }
+
+  const previous = { text: transcript.value, meta: $("transcriptMeta").textContent };
+  setBusy(true, "Starting…");
 
   try {
     committed = [];
     sessionStart = 0;
     clearedUntil = -1;
     pendingEnd = -1;
-    transcript.textContent = "";
-    pending.textContent = "";
+    setText("");
+    setPending("");
+    $("transcriptMeta").textContent = "";
 
-    await request({ type: "start", lang: language.value }, "started");
+    const hints = hintsSupported
+      ? keywords.value.split(",").map(s => s.trim()).filter(Boolean).slice(0, 100).join(", ")
+      : "";
+
+    await request({ type: "start", lang: language.value, hints }, "started");
     log("Session language", language.value);
+    if (hints) log("Name hints", hints);
 
-    setStatus("Requesting microphone permission...");
+    setStatus("Requesting microphone permission…");
 
     running = true;
     await openMicrophone(true);
 
-    $("stop").disabled = false;
-    setStatus("Listening... Speak now.");
+    recordingStarted = Date.now();
+    $("timer").textContent = "00:00";
+    timerHandle = setInterval(() => {
+      $("timer").textContent = formatDuration((Date.now() - recordingStarted) / 1000);
+    }, 200);
+
+    setStatus("");
     log("Microphone", "Started");
 
   } catch (error) {
@@ -894,11 +1199,13 @@ async function startRecording() {
     running = false;
     closeMicrophone();
     await request({ type: "stop" }, "stopped").catch(() => {});
-    $("start").disabled = false;
-    language.disabled = false;
-    setStatus("Microphone error: " + error.message);
+    setText(previous.text);
+    $("transcriptMeta").textContent = previous.meta;
+    setStatus(error.name === "NotAllowedError"
+      ? "Microphone permission denied. Allow it in site settings."
+      : "Microphone error: " + error.message, true);
   } finally {
-    busy = false;
+    setBusy(false);
   }
 }
 
@@ -910,9 +1217,10 @@ async function stopRecording() {
   if (!running) return;
 
   running = false;
-  busy = true;
-  $("stop").disabled = true;
-  setStatus("Finishing transcript...");
+  clearInterval(timerHandle);
+  const seconds = (Date.now() - recordingStarted) / 1000;
+  $("timer").textContent = "";
+  setBusy(true, "Finishing…");
 
   // Send the final partial audio (wait at most 500 ms for it).
   if (processor) {
@@ -929,60 +1237,118 @@ async function stopRecording() {
   try {
     const result = await request({ type: "stop" }, "stopped");
     handleEvents(result.json, "Final stream output");
-    pending.textContent = "";
-    setStatus("Stopped. Check final transcript.");
+    setPending("");
+    // keep an earlier recognition error on screen
+    if (!status.classList.contains("error")) {
+      setStatus(transcript.value.trim() ? "" : "No speech detected. Try again closer to the mic.");
+    }
   } catch (error) {
     log("FLUSH ERROR", error.message);
-    setStatus("Stopped with an error: " + error.message);
+    setStatus("Stopped with an error: " + error.message, true);
   }
 
-  busy = false;
-  $("start").disabled = false;
-  language.disabled = false;
+  $("transcriptMeta").textContent = seconds.toFixed(1) + "s · " + languageName(language.value);
+  addHistory(transcript.value);
+  setBusy(false);
 }
 
 // --------------------------------------------------
 // BUTTONS
 // --------------------------------------------------
 
-$("start").onclick = startRecording;
-$("stop").onclick = stopRecording;
-$("clear").onclick = clearTranscript;
+$("recordBtn").onclick = () => {
+  if (busy) return;
+  if (running) stopRecording();
+  else if (!isReady()) setup();
+  else startRecording();
+};
 
-language.onchange = () => {
+$("clearBtn").onclick = () => {
+  clearTranscript();
+  $("transcriptMeta").textContent = "";
+};
+
+$("copyBtn").onclick = () => copyText(transcript.value);
+transcript.oninput = () => { $("copyBtn").disabled = !transcript.value.trim(); };
+
+$("clearHistoryBtn").onclick = () => {
+  if (!confirm("Delete all saved transcripts from this browser?")) return;
+  historyItems = [];
+  persistHistory();
+  renderHistory();
+  notify("History cleared");
+};
+
+language.onchange = async () => {
   try {
     localStorage.setItem("tinyasr.choice", selectedFile() + "|" + language.value);
   } catch {}
 
-  if (selectedFile() === loadedFile) {
-    modelReady = true;
-    $("start").disabled = false;
-    setStatus("Model loaded. Ready for microphone.");
-  } else if (worker) {
-    loadSelectedModel();
+  loadFailed = false;
+  setStatus("");
+
+  if (isReady()) {
+    setChip("Ready · on-device", "ready");
+    renderMain();
+    return;
+  }
+
+  setChip("Not set up");
+  renderMain();
+  // Models already on this device load by themselves.
+  if (worker && await hasData(MODEL_DIR + selectedFile()) && !busy) setup();
+};
+
+$("diagToggle").onclick = () => {
+  const open = $("debugPanel").hidden;
+  $("debugPanel").hidden = !open;
+  $("diagToggle").setAttribute("aria-expanded", String(open));
+  $("diagToggle").textContent = open ? "Hide diagnostics" : "Diagnostics";
+  if (open) {
+    renderDebug();
+    $("debugPanel").scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
 };
 
-$("copy").onclick = async () => {
-  try {
-    await navigator.clipboard.writeText(report.join("\n"));
-    setStatus("Diagnostics copied!");
-  } catch {
-    setStatus("Clipboard unavailable. Copy manually.");
-  }
+$("copyDebugBtn").onclick = () => copyText(reportText(), "Log copied");
+
+$("clearDebugBtn").onclick = () => {
+  report = [];
+  log("Log", "cleared");
 };
 
 // --------------------------------------------------
 // INITIALIZE
 // --------------------------------------------------
 
+window.addEventListener("error", e => log("WINDOW ERROR", e.message));
+window.addEventListener("unhandledrejection", e => log("UNHANDLED ERROR", e.reason?.message || e.reason));
+
 fillLanguages();
-initialize();
+renderHistory();
+renderMain();
+
+// Start: load by itself when everything is cached, otherwise wait for a tap.
+(async () => {
+  try {
+    if (!window.isSecureContext) setStatus("Open this page over HTTPS to use the microphone.", true);
+    else if (!navigator.mediaDevices?.getUserMedia) setStatus("This browser cannot access the microphone.", true);
+
+    if (await hasRuntime() && await hasData(MODEL_DIR + selectedFile())) {
+      setup();
+      return;
+    }
+  } catch (error) {
+    log("Cache check failed", error.message);
+  }
+  setBusy(false);
+})();
 
 window.addEventListener("pagehide", () => {
+  if (running) addHistory(transcript.value);
   running = false;
   closeMicrophone();
-  worker?.terminate(); // frees all WASM memory and helper threads
+  destroyWorker();
 });
 
 // A page restored from the back/forward cache has no worker: start again.
